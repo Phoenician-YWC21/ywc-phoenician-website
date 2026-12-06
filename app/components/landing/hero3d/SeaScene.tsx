@@ -268,7 +268,7 @@ function CameraRig({ reduced }: { reduced: boolean }) {
   return null;
 }
 
-export default function SeaScene({ active }: { active: boolean }) {
+export default function SeaScene({ active, onReady }: { active: boolean; onReady?: () => void }) {
   const [family, setFamily] = useState<string | null>(null);
   // ดวงอาทิตย์ต่ำเหนือขอบฟ้าด้านหลังฉาก (elevation ~3°)
   const sun = useMemo(() => new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(88.6), THREE.MathUtils.degToRad(178)), []);
@@ -290,6 +290,7 @@ export default function SeaScene({ active }: { active: boolean }) {
       frameloop={active && !reduced ? "always" : "demand"}
       gl={{ antialias: true, powerPreference: "high-performance", toneMappingExposure: 0.4 }}
       aria-hidden="true"
+      onCreated={() => requestAnimationFrame(() => requestAnimationFrame(() => onReady?.()))}
     >
       <fog attach="fog" args={["#7a3a48", 25, 140]} />
       <hemisphereLight args={["#ffc98f", "#2a1630", 0.55]} />
