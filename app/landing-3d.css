@@ -118,3 +118,6 @@
   .fun-icon{border:1px solid CanvasText;background:Canvas;color:CanvasText}
   .fun-specimen-stamp{border-color:CanvasText;color:CanvasText;background:Canvas}
 }
+
+/* section ที่ยังไม่อยู่บนจอ: ข้ามการคำนวณ layout/paint จนกว่าจะเลื่อนใกล้ (ลดงานก่อนภาพแรก) */
+html:not(.cv-off) main>section:not(.hero3d){content-visibility:auto;contain-intrinsic-size:auto 1000px}
