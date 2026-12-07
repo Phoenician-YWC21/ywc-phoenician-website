@@ -16,24 +16,20 @@ import {
   PlaneGeometry,
   Points,
   PointsMaterial,
-  Raycaster,
   RepeatWrapping,
   Scene,
   SphereGeometry,
   Sprite,
   SpriteMaterial,
   SRGBColorSpace,
-  TextureLoader,
-  Vector2,
+  ImageBitmapLoader,
+  Texture,
   Vector3,
   WebGLRenderer,
-  type Object3D,
 } from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { Water } from "three/examples/jsm/objects/Water.js";
 import { buildShip } from "./ship";
-import { triggerHeroLetter } from "./letterVoice";
-import { PHOENICIAN_LETTERS } from "../../../data/phoenician-letters";
 
 /**
  * Hero 3D: ท้องฟ้า (Sky) + ทะเลสะท้อนแสง (Water) + เกาะไทร์ + เรือฟินิเชียน (hippos) + ตัวอักษร 22 ตัวลอยวน
@@ -48,30 +44,6 @@ import { PHOENICIAN_LETTERS } from "../../../data/phoenician-letters";
 /** คลื่นสำหรับให้เรือโคลง (Water ไม่ขยับ vertex จึงใช้สูตรนี้แยก) */
 function swell(t: number) {
   return { y: 0.06 * Math.sin(t * 0.9) + 0.03 * Math.sin(t * 1.7), roll: 0.045 * Math.sin(t * 0.8), pitch: 0.03 * Math.sin(t * 0.6 + 1) };
-}
-
-/** วาดตัวอักษรลง canvas → texture (ใช้ฟอนต์ฟินิเชียนของเว็บ) */
-function glyphTexture(glyph: string, family: string) {
-  const size = 256;
-  const c = document.createElement("canvas");
-  c.width = c.height = size;
-  const ctx = c.getContext("2d")!;
-  const grad = ctx.createRadialGradient(size / 2, size / 2, 10, size / 2, size / 2, size / 2);
-  grad.addColorStop(0, "rgba(255,214,140,0.55)");
-  grad.addColorStop(0.45, "rgba(255,170,90,0.12)");
-  grad.addColorStop(1, "rgba(255,170,90,0)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-  ctx.font = `150px ${family}`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.shadowColor = "rgba(255,200,120,0.9)";
-  ctx.shadowBlur = 18;
-  ctx.fillStyle = "#fff1cf";
-  ctx.fillText(glyph, size / 2, size / 2 + 6);
-  const tex = new CanvasTexture(c);
-  tex.colorSpace = SRGBColorSpace;
-  return tex;
 }
 
 function buildCoast() {
@@ -121,27 +93,46 @@ function buildMotes() {
   return new Points(g, new PointsMaterial({ color: "#ffd59a", size: 0.05, transparent: true, opacity: 0.7, depthWrite: false, blending: AdditiveBlending }));
 }
 
-export type SeaSceneHandle = { setActive: (on: boolean) => void; dispose: () => void };
+export type CoreOpts = {
+  canvas: HTMLCanvasElement | OffscreenCanvas;
+  width: number;
+  height: number;
+  dpr: number;
+  reduced: boolean;
+  normalsUrl: string;
+  onReady: () => void;
+  /** ตำแหน่งตัวอักษรบนจอ [x, y, r] ต่อตัว (NDC: x,y -1..1, r เทียบครึ่งความสูงจอ) ให้ฝั่งหน้าเว็บ hit test เอง */
+  onHits: (hits: Float32Array) => void;
+};
 
-export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onReady?: () => void }): SeaSceneHandle {
-  const { reduced } = opts;
-  // สถานะ loop ประกาศก่อนทุกอย่าง เพราะ requestRender ถูกเรียกตั้งแต่ resize ครั้งแรก
+export type SeaCore = {
+  setActive: (on: boolean) => void;
+  resize: (w: number, h: number) => void;
+  setPointer: (x: number, y: number) => void;
+  setScroll: (s: number) => void;
+  setHover: (i: number) => void;
+  bump: (i: number) => void;
+  setGlyphs: (images: (HTMLCanvasElement | ImageBitmap)[]) => void;
+  dispose: () => void;
+};
+
+/**
+ * แกนฉาก 3D ไม่แตะ DOM: รันได้ทั้งบน main thread (canvas ปกติ) และใน Web Worker (OffscreenCanvas)
+ * event/ขนาด/scroll ส่งเข้ามาจากฝั่งหน้าเว็บ (seaHost.ts)
+ */
+export function createSeaCore(o: CoreOpts): SeaCore {
+  const { reduced } = o;
   let looping = false;
   let pending = 0;
   let disposed = false;
-  let started = false; // true หลังคอมไพล์ shader เสร็จและวาดภาพแรกแล้ว
+  let started = false;
   let activeWanted = true;
-  const renderer = new WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  const raf: (cb: FrameRequestCallback) => number = (cb) => self.requestAnimationFrame(cb);
+  const renderer = new WebGLRenderer({ canvas: o.canvas, antialias: true, powerPreference: "high-performance" });
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.4;
   renderer.outputColorSpace = SRGBColorSpace;
-  // จอเล็ก (มือถือ) จำกัด dpr 1.25: วาดพิกเซลน้อยลงราวครึ่ง ตาแทบแยกไม่ออกบนฉากทะเลที่นุ่มอยู่แล้ว
-  const maxDpr = Math.min(window.innerWidth, window.innerHeight) < 600 ? 1.25 : 1.75;
-  renderer.setPixelRatio(Math.min(Math.max(1, window.devicePixelRatio || 1), maxDpr));
-  const canvas = renderer.domElement;
-  canvas.className = "sea-canvas";
-  canvas.setAttribute("aria-hidden", "true");
-  host.appendChild(canvas);
+  renderer.setPixelRatio(o.dpr);
 
   const scene = new Scene();
   scene.fog = new Fog("#7a3a48", 25, 140);
@@ -149,7 +140,6 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
   camera.position.set(0, 1.7, 7.5);
   camera.lookAt(0, 0, 0);
 
-  // ดวงอาทิตย์ต่ำเหนือขอบฟ้าด้านหลังฉาก (elevation ~3°)
   const sun = new Vector3().setFromSphericalCoords(1, MathUtils.degToRad(88.6), MathUtils.degToRad(178));
   scene.add(new HemisphereLight("#ffc98f", "#2a1630", 0.55));
   const sunLight = new DirectionalLight("#ffb877", 2.2);
@@ -159,7 +149,6 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
   fill.position.set(3, 5, 10);
   scene.add(fill);
 
-  // ท้องฟ้ายามเย็น (Sky: แสงกระเจิงในบรรยากาศ)
   const sky = new Sky();
   sky.scale.setScalar(450);
   const su = sky.material.uniforms;
@@ -170,9 +159,13 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
   su.sunPosition.value.copy(sun);
   scene.add(sky);
 
-  // ทะเล: Water สะท้อนท้องฟ้า/เรือจริง + ระลอกคลื่นจาก normal map
-  const normals = new TextureLoader().load("/textures/waternormals-512.webp", (t) => {
-    t.wrapS = t.wrapT = RepeatWrapping;
+  // normal map โหลดเป็น ImageBitmap (ใช้ได้ทั้งใน worker และหน้าเว็บ)
+  const normals = new Texture();
+  normals.wrapS = normals.wrapT = RepeatWrapping;
+  new ImageBitmapLoader().setOptions({ imageOrientation: "flipY" }).load(o.normalsUrl, (bmp) => {
+    if (disposed) return;
+    normals.image = bmp;
+    normals.needsUpdate = true;
     requestRender();
   });
   const water = new Water(new PlaneGeometry(600, 600), {
@@ -193,7 +186,6 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
   const motes = buildMotes();
   scene.add(motes);
 
-  // จอกว้าง: เลื่อนเรือ+ตัวอักษรไปทางขวา ไม่ให้ทับข้อความ hero ด้านซ้าย · จอแคบ: ถอยลงไปด้านล่าง
   const stage = new Group();
   scene.add(stage);
   const shipWrap = new Group();
@@ -204,94 +196,69 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
   shipWrap.add(ship.root);
   stage.add(shipWrap);
 
-  // ตัวอักษร 22 ตัว (สร้างเมื่อฟอนต์ฟินิเชียนโหลดเสร็จ)
   const glyphGroup = new Group();
   stage.add(glyphGroup);
   const sprites: Sprite[] = [];
-  const bump: number[] = [];
+  const bumpAt: number[] = [];
   let hover = -1;
-  const n = PHOENICIAN_LETTERS.length;
-  const fam = getComputedStyle(document.documentElement).getPropertyValue("--font-pho-glyph").trim() || "serif";
-  const addGlyphs = () => {
-    if (disposed) return;
-    PHOENICIAN_LETTERS.forEach((l, i) => {
-      const s = new Sprite(new SpriteMaterial({ map: glyphTexture(l.glyph, fam), transparent: true, depthWrite: false, toneMapped: false }));
+  let n = 0;
+  const setGlyphs = (images: (HTMLCanvasElement | ImageBitmap)[]) => {
+    if (disposed || sprites.length) return;
+    n = images.length;
+    images.forEach((img, i) => {
+      let tex: Texture;
+      if (typeof ImageBitmap !== "undefined" && img instanceof ImageBitmap) {
+        // ImageBitmap สร้างแบบกลับแนวตั้งมาแล้ว (WebGL ไม่ flipY ให้ ImageBitmap)
+        tex = new Texture(img);
+        tex.flipY = false;
+        tex.needsUpdate = true;
+      } else {
+        tex = new CanvasTexture(img as HTMLCanvasElement);
+      }
+      tex.colorSpace = SRGBColorSpace;
+      const s = new Sprite(new SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
       s.scale.set(0.72, 0.72, 1);
-      s.userData.index = i;
       sprites.push(s);
       glyphGroup.add(s);
     });
     requestRender();
   };
-  document.fonts.load(`150px ${fam}`, PHOENICIAN_LETTERS[0].glyph).then(addGlyphs, addGlyphs);
 
-  const onLetter = (e: Event) => {
-    const d = (e as CustomEvent<{ index: number }>).detail;
-    if (typeof d?.index === "number") bump[d.index] = performance.now();
-    requestRender();
-  };
-  window.addEventListener("pho:hero-letter", onLetter);
-
-  // pointer (-1..1) เทียบกับกรอบ hero แบบเดียวกับ R3F
-  const pointer = new Vector2();
-  const raycaster = new Raycaster();
-  const rectOf = () => host.getBoundingClientRect();
-  const setPointer = (e: PointerEvent | MouseEvent) => {
-    const r = rectOf();
-    pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  };
-  const pickAt = (): number => {
-    if (!sprites.length) return -1;
-    raycaster.setFromCamera(pointer, camera);
-    const hit = raycaster.intersectObjects(sprites as Object3D[], false)[0];
-    return hit ? (hit.object.userData.index as number) : -1;
-  };
-  const onMove = (e: PointerEvent) => {
-    setPointer(e);
-    const i = pickAt();
-    if (i !== hover) {
-      hover = i;
-      document.body.style.cursor = i >= 0 ? "pointer" : "";
-    }
-    requestRender();
-  };
-  const onLeave = () => {
-    if (hover !== -1) document.body.style.cursor = "";
-    hover = -1;
-  };
-  const onClick = (e: MouseEvent) => {
-    if ((e.target as Element | null)?.closest?.("a,button")) return;
-    setPointer(e);
-    const i = pickAt();
-    if (i >= 0) triggerHeroLetter(i, "scene");
-  };
-  // ฟัง event ที่ parent ของ canvas (ข้อความ hero อยู่ด้านบนแต่ pointer-events:none ยกเว้นปุ่ม)
-  const evHost = host.closest(".hero3d") ?? host;
-  evHost.addEventListener("pointermove", onMove as EventListener);
-  evHost.addEventListener("pointerleave", onLeave);
-  evHost.addEventListener("click", onClick as EventListener);
-
-  // ขนาด
+  const pointer = { x: 0, y: 0 };
+  let scroll = 0;
   let width = 1;
   let height = 1;
-  const resize = () => {
-    width = Math.max(1, host.clientWidth);
-    height = Math.max(1, host.clientHeight);
+  const resize = (w: number, h: number) => {
+    width = Math.max(1, w);
+    height = Math.max(1, h);
     renderer.setSize(width, height, false);
-    canvas.style.width = "100%";
-    canvas.style.height = "100%";
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     requestRender();
   };
-  const ro = new ResizeObserver(resize);
-  ro.observe(host);
-  resize();
+  resize(o.width, o.height);
 
-  // เวลา (แบบ clock.elapsedTime ของ R3F)
+  // ตำแหน่งตัวอักษรบนจอ ส่งให้หน้าเว็บ hit test (กดแล้วเสียงเล่นได้ทันทีใน event ของผู้ใช้)
+  const tmp = new Vector3();
+  const camPos = new Vector3();
+  const sendHits = () => {
+    if (!sprites.length) return;
+    const out = new Float32Array(sprites.length * 3);
+    const tanHalf = Math.tan(MathUtils.degToRad(camera.fov / 2));
+    camera.getWorldPosition(camPos);
+    sprites.forEach((sp, i) => {
+      sp.getWorldPosition(tmp);
+      const dist = tmp.distanceTo(camPos);
+      tmp.project(camera);
+      out[i * 3] = tmp.x;
+      out[i * 3 + 1] = tmp.y;
+      out[i * 3 + 2] = tmp.z < 1 ? (sp.scale.x * 0.5) / (dist * tanHalf) : 0;
+    });
+    o.onHits(out);
+  };
+
   const start = performance.now();
   let last = start;
-
   const frame = () => {
     const now = performance.now();
     const t = (now - start) / 1000;
@@ -313,8 +280,7 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
       const a = (i / n) * Math.PI * 2;
       const r = 4.2 + 0.6 * Math.sin(i * 1.7);
       sp.position.set(Math.cos(a) * r, 1.3 + 0.9 * Math.sin(i * 2.3) + 0.25 * Math.sin(gt * 0.9 + i), Math.sin(a) * r - 1.5);
-      // เด้งตอนกด: ขยายแล้วหดกลับใน ~0.6 วินาที
-      const since = (now - (bump[i] ?? -1e9)) / 600;
+      const since = (now - (bumpAt[i] ?? -1e9)) / 600;
       const pop = since < 1 ? Math.sin(since * Math.PI) * 0.9 : 0;
       const target = (hover === i ? 1.25 : 0.72) + pop;
       const k = sp.scale.x + (target - sp.scale.x) * 0.15;
@@ -327,8 +293,6 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
     stage.position.x += (sx - stage.position.x) * 0.2;
     stage.position.z += (sz - stage.position.z) * 0.2;
 
-    // กล้องเอียงตามเมาส์ และลอยขึ้นเมื่อเลื่อนหน้า
-    const scroll = Math.min(1, window.scrollY / Math.max(1, window.innerHeight));
     const tx = reduced ? 0 : pointer.x * 0.9;
     const ty = 1.7 + (reduced ? 0 : pointer.y * 0.35) + scroll * 2.2;
     camera.position.x += (tx - camera.position.x) * 0.05;
@@ -336,12 +300,12 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
     camera.lookAt(0, 0.9 + scroll * 0.6, -4);
 
     renderer.render(scene, camera);
+    sendHits();
   };
 
-  // วาดต่อเนื่องเมื่อ active และไม่ลดการเคลื่อนไหว · นอกนั้นวาดเมื่อมีการเปลี่ยนแปลง
   function requestRender() {
     if (looping || pending || disposed || !started) return;
-    pending = requestAnimationFrame(() => {
+    pending = raf(() => {
       pending = 0;
       frame();
     });
@@ -356,15 +320,12 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
     if (!want) requestRender();
   };
 
-  // คอมไพล์ shader แบบขนาน (KHR_parallel_shader_compile) ก่อนวาดภาพแรก
-  // ไม่งั้นเฟรมแรกต้องคอมไพล์ water/sky/วัสดุทั้งหมดบน main thread ค้างหน้าเว็บเกือบวินาทีบนมือถือ
-  // ระหว่างนี้รูปนิ่ง (poster) ยังแสดงอยู่ จึงไม่มีจอว่าง
   const firstFrame = () => {
     if (started || disposed) return;
     started = true;
-    requestAnimationFrame(() => {
+    raf(() => {
       frame();
-      requestAnimationFrame(() => opts.onReady?.());
+      raf(() => o.onReady());
       setActive(activeWanted);
     });
   };
@@ -373,15 +334,9 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
   const dispose = () => {
     disposed = true;
     renderer.setAnimationLoop(null);
-    if (pending) cancelAnimationFrame(pending);
-    ro.disconnect();
-    window.removeEventListener("pho:hero-letter", onLetter);
-    evHost.removeEventListener("pointermove", onMove as EventListener);
-    evHost.removeEventListener("pointerleave", onLeave);
-    evHost.removeEventListener("click", onClick as EventListener);
-    document.body.style.cursor = "";
-    scene.traverse((o) => {
-      const m = o as Mesh;
+    if (pending) self.cancelAnimationFrame(pending);
+    scene.traverse((obj) => {
+      const m = obj as Mesh;
       m.geometry?.dispose?.();
       const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
       mats.forEach((mt) => {
@@ -390,8 +345,29 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
       });
     });
     renderer.dispose();
-    canvas.remove();
   };
 
-  return { setActive, dispose };
+  return {
+    setActive,
+    resize,
+    setPointer: (x, y) => {
+      pointer.x = x;
+      pointer.y = y;
+      requestRender();
+    },
+    setScroll: (v) => {
+      scroll = v;
+      requestRender();
+    },
+    setHover: (i) => {
+      hover = i;
+      requestRender();
+    },
+    bump: (i) => {
+      bumpAt[i] = performance.now();
+      requestRender();
+    },
+    setGlyphs,
+    dispose,
+  };
 }

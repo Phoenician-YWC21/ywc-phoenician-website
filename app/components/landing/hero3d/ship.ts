@@ -23,6 +23,7 @@ import {
   Vector3,
   type Material,
 } from "three";
+import { makeCanvas } from "./canvas2d";
 
 /**
  * เรือสินค้าฟินิเชียนแบบ "hippos" (สร้างจาก geometry ล้วน ไม่ใช้ไฟล์โมเดล)
@@ -81,10 +82,8 @@ function hullGeometry() {
 
 /** ลายไม้กระดานต่อกันเป็นแนวยาว (canvas texture) */
 function plankTexture() {
-  const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 256;
-  const ctx = c.getContext("2d")!;
+  const c = makeCanvas(512, 256);
+  const ctx = c.getContext("2d") as CanvasRenderingContext2D;
   ctx.fillStyle = "#6e4127";
   ctx.fillRect(0, 0, 512, 256);
   const rows = 9;
@@ -116,10 +115,8 @@ function plankTexture() {
 
 /** ใบเรือผ้าลินินพร้อมแถบม่วงแนวนอน และเชือก brails แนวตั้ง */
 function sailTexture() {
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext("2d")!;
+  const c = makeCanvas(256, 256);
+  const ctx = c.getContext("2d") as CanvasRenderingContext2D;
   ctx.fillStyle = "#efe0bf";
   ctx.fillRect(0, 0, 256, 256);
   for (let k = 0; k < 900; k++) {

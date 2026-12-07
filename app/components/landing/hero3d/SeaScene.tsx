@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { createSeaScene, type SeaSceneHandle } from "./seaScene";
+import { createSeaScene, type SeaSceneHandle } from "./seaHost";
 
 /** ตัวห่อ React บาง ๆ: ฉากจริงอยู่ใน seaScene.ts (three.js ล้วน ไม่ใช้ React Three Fiber) */
 export default function SeaScene({ active, onReady }: { active: boolean; onReady?: () => void }) {
