@@ -40,6 +40,17 @@ export function SiteHeader() {
     setMenuOpen(false);
   }, [supportsPopover]);
 
+  // section นอกจอใช้ content-visibility:auto (ข้าม layout ก่อนภาพแรก) แต่ความสูงยังเป็นค่าประมาณ
+  // ก่อนกดลิงก์ในหน้า (#...) ให้วาดทุก section จริงก่อน smooth scroll จะได้หยุดตรงหัว section
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.('a[href^="#"]');
+      if (a) document.documentElement.classList.add("cv-off");
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
+
   useEffect(() => {
     const onScroll = () => {
       setScrolled(window.scrollY > 24);

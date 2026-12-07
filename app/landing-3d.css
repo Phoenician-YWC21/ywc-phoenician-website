@@ -5,6 +5,10 @@
 .hero3d-stage{position:absolute;inset:0}
 .hero3d:before{content:'';position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(90deg,rgb(36 20 47/.78) 0%,rgb(36 20 47/.42) 42%,transparent 65%)}
 .hero3d-stage .sea-canvas{width:100%!important;height:100%!important;display:block}
+.hero3d-poster{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.hero3d-canvas{position:absolute;inset:0;opacity:0;transition:opacity .9s ease}
+.hero3d-canvas.is-ready{opacity:1}
+@media (prefers-reduced-motion:reduce){.hero3d-canvas{transition:none}}
 .hero3d-content{position:relative;z-index:2;max-width:740px;padding:clamp(118px,17vh,168px) 4.5% 96px;pointer-events:none}
 .hero3d-content a,.hero3d-content button{pointer-events:auto}
 
@@ -114,3 +118,6 @@
   .fun-icon{border:1px solid CanvasText;background:Canvas;color:CanvasText}
   .fun-specimen-stamp{border-color:CanvasText;color:CanvasText;background:Canvas}
 }
+
+/* section ที่ยังไม่อยู่บนจอ: ข้ามการคำนวณ layout/paint จนกว่าจะเลื่อนใกล้ (ลดงานก่อนภาพแรก) */
+html:not(.cv-off) main>section:not(.hero3d){content-visibility:auto;contain-intrinsic-size:auto 1000px}

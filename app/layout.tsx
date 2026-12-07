@@ -22,7 +22,7 @@ const outfit = Outfit({
 
 const notoSansThai = Noto_Sans_Thai({
   variable: "--font-noto-thai",
-  subsets: ["thai", "latin"],
+  subsets: ["thai"],
   weight: ["400", "500", "600", "700"],
 });
 
@@ -32,6 +32,7 @@ const phoenicianGlyph = localFont({
   src: "./fonts/YWCPhoenician-Regular.woff2",
   variable: "--font-pho-glyph",
   display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {
