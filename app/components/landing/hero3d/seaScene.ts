@@ -125,11 +125,19 @@ export type SeaSceneHandle = { setActive: (on: boolean) => void; dispose: () => 
 
 export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onReady?: () => void }): SeaSceneHandle {
   const { reduced } = opts;
+  // สถานะ loop ประกาศก่อนทุกอย่าง เพราะ requestRender ถูกเรียกตั้งแต่ resize ครั้งแรก
+  let looping = false;
+  let pending = 0;
+  let disposed = false;
+  let started = false; // true หลังคอมไพล์ shader เสร็จและวาดภาพแรกแล้ว
+  let activeWanted = true;
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.4;
   renderer.outputColorSpace = SRGBColorSpace;
-  renderer.setPixelRatio(Math.min(Math.max(1, window.devicePixelRatio || 1), 1.75));
+  // จอเล็ก (มือถือ) จำกัด dpr 1.25: วาดพิกเซลน้อยลงราวครึ่ง ตาแทบแยกไม่ออกบนฉากทะเลที่นุ่มอยู่แล้ว
+  const maxDpr = Math.min(window.innerWidth, window.innerHeight) < 600 ? 1.25 : 1.75;
+  renderer.setPixelRatio(Math.min(Math.max(1, window.devicePixelRatio || 1), maxDpr));
   const canvas = renderer.domElement;
   canvas.className = "sea-canvas";
   canvas.setAttribute("aria-hidden", "true");
@@ -204,7 +212,6 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
   let hover = -1;
   const n = PHOENICIAN_LETTERS.length;
   const fam = getComputedStyle(document.documentElement).getPropertyValue("--font-pho-glyph").trim() || "serif";
-  let disposed = false;
   const addGlyphs = () => {
     if (disposed) return;
     PHOENICIAN_LETTERS.forEach((l, i) => {
@@ -332,16 +339,16 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
   };
 
   // วาดต่อเนื่องเมื่อ active และไม่ลดการเคลื่อนไหว · นอกนั้นวาดเมื่อมีการเปลี่ยนแปลง
-  let looping = false;
-  let pending = 0;
   function requestRender() {
-    if (looping || pending || disposed) return;
+    if (looping || pending || disposed || !started) return;
     pending = requestAnimationFrame(() => {
       pending = 0;
       frame();
     });
   }
   const setActive = (on: boolean) => {
+    activeWanted = on;
+    if (!started) return;
     const want = on && !reduced;
     if (want === looping) return;
     looping = want;
@@ -349,11 +356,19 @@ export function createSeaScene(host: HTMLElement, opts: { reduced: boolean; onRe
     if (!want) requestRender();
   };
 
-  // แจ้งว่าพร้อม หลังวาดภาพแรกเสร็จ
-  requestAnimationFrame(() => {
-    frame();
-    requestAnimationFrame(() => opts.onReady?.());
-  });
+  // คอมไพล์ shader แบบขนาน (KHR_parallel_shader_compile) ก่อนวาดภาพแรก
+  // ไม่งั้นเฟรมแรกต้องคอมไพล์ water/sky/วัสดุทั้งหมดบน main thread ค้างหน้าเว็บเกือบวินาทีบนมือถือ
+  // ระหว่างนี้รูปนิ่ง (poster) ยังแสดงอยู่ จึงไม่มีจอว่าง
+  const firstFrame = () => {
+    if (started || disposed) return;
+    started = true;
+    requestAnimationFrame(() => {
+      frame();
+      requestAnimationFrame(() => opts.onReady?.());
+      setActive(activeWanted);
+    });
+  };
+  renderer.compileAsync(scene, camera).then(firstFrame, firstFrame);
 
   const dispose = () => {
     disposed = true;
